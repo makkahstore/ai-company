@@ -32,7 +32,9 @@ const MODELS = [
   ["claude-opus-5-6", "Claude Opus 5.6: الأعلى جودة (الافتراضي)"],
   ["claude-sonnet-5-6", "Claude Sonnet 5.6: أسرع وأقل تكلفة"],
   ["claude-haiku-5-5", "Claude Haiku 5.5: الأرخص، للمهام البسيطة"],
+  ["claude-fable-5-2", "Claude Fable 5.2: الأقوى والأغلى، للاستراتيجية الصعبة"],
 ];
+const EFFORTS = [["low", "سريع"], ["medium", "متوازن"], ["high", "عميق: أبطأ وأغلى"]];
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
@@ -239,7 +241,7 @@ function officeBar() {
       <span><i style="background:var(--working)"></i>شغال على تاسك</span>
       <span><i style="background:var(--review)"></i>سلّم وبانتظار مراجعتك</span>
       <span><i style="background:#a8a294"></i>متاح</span>
-      <span>${is3d ? "اسحب للتدوير، والعجلة للتكبير. اضغط على أي موظف لتكلفه." : "اضغط على أي مكتب لتشوف الموظف وتكلفه."}</span>
+      ${is3d ? "" : "<span>اضغط على أي مكتب لتشوف الموظف وتكلفه.</span>"}
       <span class="mode-switch">
         <button class="chip ${is3d ? "active" : ""}" data-action="office-mode" data-id="3d">ماكيت 3D</button>
         <button class="chip ${is3d ? "" : "active"}" data-action="office-mode" data-id="2d">مخطط 2D</button>
@@ -365,6 +367,7 @@ function viewCompany() {
         <label>المنطقة الزمنية<input id="c-timezone" value="${esc(c.timezone)}" dir="ltr"></label>
       </div>
       <label class="check"><input type="checkbox" id="c-scheduler_enabled" ${c.scheduler_enabled ? "checked" : ""}> تشغيل المهام المتكررة تلقائيا في مواعيدها</label>
+      <label class="check"><input type="checkbox" id="c-web_search_enabled" ${c.web_search_enabled !== false ? "checked" : ""}> السماح للموظفين بالبحث على الإنترنت <span class="hint">للموظفين المفعّل عندهم البحث. تكلفته حوالي 0.01 دولار لكل عملية بحث، بحد أقصى 5 في المهمة.</span></label>
       <p id="company-msg" class="form-msg" role="status"></p>
       <div class="actions"><button class="btn primary" type="submit">حفظ</button></div>
     </form>
@@ -391,7 +394,7 @@ async function loadUsage() {
 async function saveCompany(ev) {
   ev.preventDefault();
   const v = (id) => $(`c-${id}`).value.trim();
-  const patch = { updated_at: new Date().toISOString(), scheduler_enabled: $("c-scheduler_enabled").checked };
+  const patch = { updated_at: new Date().toISOString(), scheduler_enabled: $("c-scheduler_enabled").checked, web_search_enabled: $("c-web_search_enabled").checked };
   for (const k of ["name", "industry", "description", "products", "audience", "markets", "tone", "competitors", "goals", "model", "effort"]) patch[k] = v(k);
   patch.timezone = v("timezone") || "Africa/Cairo";
   const msg = $("company-msg");
@@ -429,6 +432,18 @@ function renderEmployee(id) {
       <button class="btn primary" data-action="new-task" data-id="${esc(e.id)}">كلّف ${esc(e.name)} بمهمة</button>
       <button class="btn" data-action="new-recurring" data-id="${esc(e.id)}">مهمة متكررة</button>
     </div>
+    <span class="section-label">إعدادات شغله</span>
+    <div class="form emp-settings">
+      <div class="row">
+        <label>النموذج
+          <select data-emp-setting="model" data-id="${esc(e.id)}"><option value="">افتراضي الشركة</option>${MODELS.map(([v, l]) => `<option value="${v}" ${e.model === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label>مستوى التفكير
+          <select data-emp-setting="effort" data-id="${esc(e.id)}"><option value="">افتراضي الشركة</option>${EFFORTS.map(([v, l]) => `<option value="${v}" ${e.effort === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      </div>
+      <label class="check"><input type="checkbox" data-emp-setting="web_search" data-id="${esc(e.id)}" ${e.web_search ? "checked" : ""}> يبحث على الإنترنت وقت الشغل ويذكر مصادره</label>
+    </div>
+    ${e.playbook ? `<span class="section-label">معاييره المهنية</span>
+    <ul class="plain">${e.playbook.split("\n").map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
     <span class="section-label">المسؤوليات</span>
     <ul class="plain">${e.responsibilities.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     ${e.tools.length ? `<span class="section-label">الأدوات</span><div class="tags">${e.tools.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
@@ -521,6 +536,7 @@ function modalNewTask(employeeId) {
     <h3>تكليف جديد</h3>
     <form class="form" id="task-form">
       <label>الموظف<select id="t-employee" required>${employeeOptions(employeeId)}</select></label>
+      <div id="t-templates" class="templates" hidden></div>
       <label>عنوان المهمة<input id="t-title" required maxlength="200" placeholder="مثال: خطة محتوى شهر يناير لإنستجرام"></label>
       <label>التفاصيل <span class="hint">اكتب المطلوب بالظبط، وأي أرقام أو بيانات عندك الصقها هنا</span>
         <textarea id="t-brief" rows="5"></textarea></label>
@@ -536,6 +552,11 @@ function modalNewTask(employeeId) {
     const can = !!emp($("t-employee").value)?.can_delegate;
     $("t-plan-wrap").hidden = !can;
     if (!can) $("t-plan").checked = false;
+    const templates = emp($("t-employee").value)?.task_templates ?? [];
+    $("t-templates").hidden = !templates.length;
+    $("t-templates").innerHTML = templates.length
+      ? `<span class="hint">مهام جاهزة، اضغط واحدة وعدّل عليها:</span>` + templates.map((t, i) => `<button type="button" class="chip" data-action="use-template" data-id="${i}">${esc(t.title)}</button>`).join("")
+      : "";
   };
   $("t-employee").addEventListener("change", sync); sync();
 }
@@ -617,6 +638,11 @@ const ACTIONS = {
   "open-employee": (id) => openDrawer("employee", id),
   "open-task": (id) => openDrawer("task", id),
   filter: (id) => { S.filter = id; render(); },
+  "use-template": (i) => {
+    const t = emp($("t-employee")?.value)?.task_templates?.[Number(i)];
+    if (!t) return;
+    $("t-title").value = t.title; $("t-brief").value = t.brief; $("t-brief").focus();
+  },
   "office-mode": (id) => {
     S.officeMode = id === "2d" ? "2d" : "3d";
     try { localStorage.setItem("officeMode", S.officeMode); } catch { /* private mode */ }
@@ -684,6 +710,18 @@ document.addEventListener("click", (ev) => {
   if (!el || el.matches("input")) return;
   ev.preventDefault();
   ACTIONS[el.dataset.action]?.(el.dataset.id);
+});
+
+// an employee's own model, effort and web search are saved as soon as they change
+document.addEventListener("change", async (ev) => {
+  const key = ev.target.dataset.empSetting;
+  if (!key) return;
+  const e = emp(ev.target.dataset.id);
+  const value = key === "web_search" ? ev.target.checked : ev.target.value || null;
+  const { error } = await sb.from("employees").update({ [key]: value }).eq("id", ev.target.dataset.id);
+  if (error) return toast("تعذر الحفظ: " + error.message);
+  if (e) e[key] = value;
+  toast(`تم حفظ إعدادات ${e?.name ?? "الموظف"}.`);
 });
 
 document.addEventListener("change", async (ev) => {
