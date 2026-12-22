@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>شركة التسويق الذكية</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- sign-in -->
+  <section id="auth" class="auth" hidden>
+    <div class="auth-card">
+      <div class="brand-mark">ش</div>
+      <h1>شركة التسويق الذكية</h1>
+      <p class="muted">مكتبك الافتراضي: 14 موظف AI متخصص، وأنت المدير.</p>
+      <form id="auth-form">
+        <label>البريد الإلكتروني
+          <input type="email" id="auth-email" autocomplete="email" required dir="ltr">
+        </label>
+        <label>كلمة المرور
+          <input type="password" id="auth-password" autocomplete="current-password" minlength="8" required dir="ltr">
+        </label>
+        <p id="auth-msg" class="form-msg" role="status"></p>
+        <button class="btn primary block" type="submit" id="auth-submit">دخول</button>
+      </form>
+      <button class="link" id="auth-toggle" type="button">أول مرة؟ أنشئ حساب المدير</button>
+    </div>
+  </section>
+
+  <!-- signed in but not the manager -->
+  <section id="denied" class="auth" hidden>
+    <div class="auth-card">
+      <h1>هذا الحساب غير مصرح له</h1>
+      <p class="muted">هذه الشركة لها مدير واحد، وهو أول حساب تم إنشاؤه.</p>
+      <button class="btn block" data-action="logout">تسجيل الخروج</button>
+    </div>
+  </section>
+
+  <!-- the app -->
+  <div id="app" class="app" hidden>
+    <aside class="side">
+      <div class="side-brand">
+        <div class="brand-mark sm">ش</div>
+        <div>
+          <strong id="company-name">شركة التسويق الذكية</strong>
+          <span class="muted small">أنت المدير</span>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <a href="#office" data-view="office"><span class="ico">▦</span><span>المكتب</span></a>
+        <a href="#review" data-view="review"><span class="ico">✓</span><span>بانتظار مراجعتك</span><b class="badge" id="badge-review" hidden>0</b></a>
+        <a href="#tasks" data-view="tasks"><span class="ico">☰</span><span>كل المهام</span></a>
+        <a href="#recurring" data-view="recurring"><span class="ico">↻</span><span>المهام المتكررة</span></a>
+        <a href="#company" data-view="company"><span class="ico">⚙</span><span>بيانات الشركة</span></a>
+      </nav>
+      <button class="link side-logout" data-action="logout">تسجيل الخروج</button>
+    </aside>
+
+    <div class="content">
+      <header class="top">
+        <h2 id="view-title">المكتب</h2>
+        <div class="top-actions">
+          <span class="pulse-note" id="working-note" hidden></span>
+          <button class="btn primary" data-action="new-task">+ تكليف جديد</button>
+        </div>
+      </header>
+      <main id="main"></main>
+    </div>
+  </div>
+
+  <div id="drawer-wrap" class="drawer-wrap" hidden>
+    <div class="scrim" data-action="close-drawer"></div>
+    <aside class="drawer" id="drawer" role="dialog" aria-modal="true"></aside>
+  </div>
+
+  <div id="modal-wrap" class="modal-wrap" hidden>
+    <div class="scrim" data-action="close-modal"></div>
+    <div class="modal" id="modal" role="dialog" aria-modal="true"></div>
+  </div>
+
+  <div id="toast" class="toast" hidden role="status"></div>
+
+  <script src="vendor/supabase.js"></script>
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

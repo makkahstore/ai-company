@@ -1,0 +1,672 @@
+/* شركة التسويق الذكية: the manager's console.
+   Data lives in Supabase; the AI employees run in the "run-task" edge function. */
+
+const SUPABASE_URL = "https://dfrgjutwgfnpnsccgvhh.supabase.co";
+const SUPABASE_KEY = "sb_publishable_z014uS5wP5hla-KLNrjp8A_u6rocewf"; // publishable: safe in the browser
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const S = {
+  employees: [], tasks: [], recurring: [], company: null,
+  view: "office", filter: "all",
+  drawer: null,          // {type:"task"|"employee", id}
+  signature: "", timer: null, signup: false,
+};
+
+const DEPTS = [
+  ["execution", "قاعة التنفيذ والتشغيل"],
+  ["data", "غرفة البيانات والنمو والتقنية"],
+  ["leadership", "الإدارة والتخطيط الاستراتيجي"],
+  ["support", "الأدوار المساندة"],
+];
+const STATUS = {
+  proposed: "مقترحة", queued: "في الطابور", running: "قيد التنفيذ",
+  review: "بانتظار مراجعتك", done: "معتمدة", failed: "فشلت",
+};
+const TITLES = {
+  office: "المكتب", review: "بانتظار مراجعتك", tasks: "كل المهام",
+  recurring: "المهام المتكررة", company: "بيانات الشركة",
+};
+const DAYS = { 1: "الاثنين", 2: "الثلاثاء", 3: "الأربعاء", 4: "الخميس", 5: "الجمعة", 6: "السبت", 7: "الأحد" };
+const MODELS = [
+  ["claude-opus-5-6", "Claude Opus 5.6: الأعلى جودة (الافتراضي)"],
+  ["claude-sonnet-5-6", "Claude Sonnet 5.6: أسرع وأقل تكلفة"],
+  ["claude-haiku-5-5", "Claude Haiku 5.5: الأرخص، للمهام البسيطة"],
+];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const emp = (id) => S.employees.find((e) => e.id === id);
+const fmtDate = (d) => d ? new Date(d).toLocaleDateString("ar-EG", { day: "numeric", month: "short" }) : "";
+const fmtDateTime = (d) => d ? new Date(d).toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+const md = (text) => DOMPurify.sanitize(marked.parse(text ?? "", { gfm: true, breaks: false }));
+const avatar = (e, cls = "") => `<span class="avatar ${cls}" style="background:${esc(e.color)}">${esc(e.name[0])}</span>`;
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 3200);
+}
+function fail(error, what) {
+  console.error(what, error);
+  toast(`${what}: ${error?.message ?? "خطأ غير متوقع"}`);
+}
+
+/* ================= auth ================= */
+
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  await onSession(session);
+  sb.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_IN" || event === "SIGNED_OUT") setTimeout(() => onSession(session), 0);
+  });
+}
+
+async function onSession(session) {
+  // Supabase re-announces the same sign-in when the tab regains focus; don't redraw for that
+  const userId = session?.user?.id ?? null;
+  if (userId && userId === S.userId) return;
+  S.userId = userId;
+  clearTimeout(S.timer);
+  if (!session) return show("auth");
+  const { data: owner } = await sb.from("owners").select("user_id").maybeSingle();
+  if (!owner) return show("denied");
+  show("app");
+  const { data: employees, error } = await sb.from("employees").select("*").eq("active", true).order("sort");
+  if (error) return fail(error, "تعذر تحميل الموظفين");
+  S.employees = employees;
+  route();
+  await refresh(true);
+}
+
+function show(which) {
+  for (const id of ["auth", "denied", "app"]) $(id).hidden = id !== which;
+}
+
+$("auth-toggle").addEventListener("click", () => {
+  S.signup = !S.signup;
+  $("auth-submit").textContent = S.signup ? "إنشاء الحساب" : "دخول";
+  $("auth-toggle").textContent = S.signup ? "عندي حساب، سجل دخولي" : "أول مرة؟ أنشئ حساب المدير";
+  $("auth-password").autocomplete = S.signup ? "new-password" : "current-password";
+  $("auth-msg").textContent = "";
+});
+
+$("auth-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const msg = $("auth-msg"), btn = $("auth-submit");
+  const email = $("auth-email").value.trim(), password = $("auth-password").value;
+  msg.className = "form-msg"; msg.textContent = ""; btn.disabled = true;
+  try {
+    if (S.signup) {
+      const { data, error } = await sb.auth.signUp({
+        email, password, options: { emailRedirectTo: location.origin + location.pathname },
+      });
+      if (error) throw error;
+      if (!data.session) {
+        msg.className = "form-msg ok";
+        msg.textContent = "تم إنشاء الحساب. افتح رابط التأكيد اللي وصلك على البريد، وبعدها ارجع هنا وسجل الدخول.";
+      }
+    } else {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    }
+  } catch (error) {
+    const known = {
+      "Invalid login credentials": "البريد أو كلمة المرور غير صحيحة.",
+      "Email not confirmed": "لازم تأكد البريد الأول من الرابط اللي وصلك.",
+      "User already registered": "الحساب موجود بالفعل، سجل الدخول.",
+    };
+    msg.textContent = known[error.message] ?? error.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+/* ================= data ================= */
+
+async function refresh(force = false) {
+  clearTimeout(S.timer);
+  const [tasks, recurring, company] = await Promise.all([
+    sb.from("tasks").select("*").order("created_at", { ascending: false }).limit(400),
+    sb.from("recurring_tasks").select("*").order("created_at"),
+    sb.from("company_profile").select("*").eq("id", 1).single(),
+  ]);
+  if (tasks.error) { fail(tasks.error, "تعذر تحميل المهام"); }
+  else {
+    S.tasks = tasks.data;
+    S.recurring = recurring.data ?? S.recurring;
+    S.company = company.data ?? S.company;
+    const signature = JSON.stringify([
+      S.tasks.map((t) => [t.id, t.status, t.completed_at]),
+      S.recurring.map((r) => [r.id, r.active, r.title, r.frequency, r.hour, r.day_of_week, r.day_of_month]),
+    ]);
+    if (force || signature !== S.signature) {
+      const before = S.signature;
+      S.signature = signature;
+      // don't redraw a form the manager is typing in
+      if (force || S.view !== "company") render();
+      if (before && S.drawer) renderDrawer();
+    }
+    renderChrome();
+  }
+  const busy = S.tasks.some((t) => t.status === "queued" || t.status === "running");
+  S.timer = setTimeout(() => refresh(), busy ? 4000 : 30000);
+}
+
+async function runNow(taskId) {
+  // the scheduler would pick it up within a minute; this just starts it immediately
+  const { error } = await sb.functions.invoke("run-task", { body: { task_id: taskId } });
+  if (error) console.warn("run-task", error);
+}
+
+/* ================= shell ================= */
+
+function route() {
+  const view = location.hash.slice(1);
+  S.view = TITLES[view] ? view : "office";
+  if (S.view === "review") S.filter = "review";
+  else if (S.view === "tasks" && S.filter === "review") S.filter = "all";
+  render();
+  renderChrome();
+}
+addEventListener("hashchange", route);
+
+function renderChrome() {
+  $("view-title").textContent = TITLES[S.view];
+  document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.view === S.view));
+  const review = S.tasks.filter((t) => t.status === "review").length;
+  $("badge-review").hidden = review === 0;
+  $("badge-review").textContent = review;
+  const working = S.tasks.filter((t) => t.status === "running" || t.status === "queued").length;
+  $("working-note").hidden = working === 0;
+  $("working-note").textContent = `${working} ${working === 1 ? "مهمة" : "مهام"} قيد التنفيذ`;
+  if (S.company?.name) {
+    $("company-name").textContent = S.company.name;
+    document.title = `${S.company.name} | شركة التسويق الذكية`;
+  }
+}
+
+function render() {
+  const main = $("main");
+  if (S.view === "office") main.innerHTML = viewOffice();
+  else if (S.view === "recurring") main.innerHTML = viewRecurring();
+  else if (S.view === "company") { main.innerHTML = viewCompany(); loadUsage(); }
+  else main.innerHTML = viewTasks();
+}
+
+/* ================= office ================= */
+
+function deskState(e) {
+  const mine = S.tasks.filter((t) => t.employee_id === e.id);
+  const running = mine.find((t) => t.status === "running");
+  const review = mine.filter((t) => t.status === "review");
+  const queued = mine.filter((t) => t.status === "queued");
+  if (running) return ["working", `شغل جاري: ${running.title}`];
+  if (review.length) return ["review", review.length === 1 ? `سلّم: ${review[0].title}` : `${review.length} تسليمات بانتظارك`];
+  if (queued.length) return ["queued", `في الطابور: ${queued[0].title}`];
+  return ["idle", "متاح للتكليف"];
+}
+
+function viewOffice() {
+  const rooms = DEPTS.map(([dept, label]) => {
+    const desks = S.employees.filter((e) => e.department === dept).map((e) => {
+      const [state, text] = deskState(e);
+      const open = S.tasks.filter((t) => t.employee_id === e.id && !["done", "proposed"].includes(t.status)).length;
+      return `
+        <button class="desk" data-action="open-employee" data-id="${esc(e.id)}" data-state="${state}">
+          <span class="desk-top"><span class="screen"></span><span class="desk-count">${open ? `${open} مفتوحة` : ""}</span></span>
+          <span class="desk-body">
+            <span class="who">${avatar(e)}<span><strong>${esc(e.name)}</strong><span>${esc(e.title_ar)}</span></span></span>
+            <span class="state">${esc(text)}</span>
+          </span>
+        </button>`;
+    }).join("");
+    return `<section class="room" data-dept="${dept}"><span class="room-plate">${label}</span><div class="desks">${desks}</div></section>`;
+  }).join("");
+  return `
+    <div class="legend">
+      <span><i style="background:var(--working)"></i>يعمل الآن</span>
+      <span><i style="background:var(--review)"></i>سلّم وبانتظار مراجعتك</span>
+      <span><i style="background:#a8a294"></i>متاح</span>
+      <span>اضغط على أي مكتب لتشوف الموظف وتكلفه.</span>
+    </div>
+    <div class="floor">${rooms}</div>`;
+}
+
+/* ================= tasks ================= */
+
+function taskRow(t) {
+  const e = emp(t.employee_id);
+  const sub = [e ? `${e.name}، ${e.title_ar}` : "", fmtDateTime(t.created_at), t.recurring_id ? "متكررة" : "", t.kind === "plan" ? "توزيع على الفريق" : ""]
+    .filter(Boolean).join(" · ");
+  return `
+    <button class="item" data-action="open-task" data-id="${t.id}">
+      ${e ? avatar(e) : ""}
+      <span class="item-main"><strong>${esc(t.title)}</strong><span>${esc(sub)}</span></span>
+      <span class="pill ${t.status}">${STATUS[t.status]}</span>
+    </button>`;
+}
+
+function viewTasks() {
+  const counts = {};
+  for (const t of S.tasks) counts[t.status] = (counts[t.status] ?? 0) + 1;
+  const chips = S.view === "review" ? "" : `<div class="chips">${
+    [["all", "الكل"], ...Object.entries(STATUS)].map(([key, label]) =>
+      `<button class="chip ${S.filter === key ? "active" : ""}" data-action="filter" data-id="${key}">${label}${key !== "all" && counts[key] ? ` (${counts[key]})` : ""}</button>`).join("")
+  }</div>`;
+  const rows = S.tasks.filter((t) => S.filter === "all" || t.status === S.filter);
+  if (!rows.length) {
+    return chips + (S.view === "review"
+      ? `<div class="empty"><strong>مفيش تسليمات بانتظارك</strong>لما موظف يخلص تاسك هيظهر هنا عشان تراجعه وتعتمده.</div>`
+      : `<div class="empty"><strong>مفيش مهام هنا</strong>ابدأ بتكليف جديد من الزر اللي فوق.</div>`);
+  }
+  return chips + `<div class="list">${rows.map(taskRow).join("")}</div>`;
+}
+
+/* ================= recurring ================= */
+
+function describeSchedule(r) {
+  const time = `الساعة ${r.hour}:00`;
+  if (r.frequency === "daily") return `كل يوم ${time}`;
+  if (r.frequency === "weekly") return `كل أسبوع يوم ${DAYS[r.day_of_week]} ${time}`;
+  return `يوم ${r.day_of_month} من كل شهر ${time}`;
+}
+
+function viewRecurring() {
+  const paused = S.company && !S.company.scheduler_enabled
+    ? `<div class="error-box" style="margin-bottom:14px">المجدول التلقائي متوقف من صفحة بيانات الشركة، فالمهام المتكررة مش هتتنفذ لحد ما تشغله.</div>` : "";
+  const rows = S.recurring.map((r) => {
+    const e = emp(r.employee_id);
+    return `
+      <div class="item rec">
+        <label class="switch" title="تشغيل / إيقاف"><input type="checkbox" data-action="toggle-recurring" data-id="${r.id}" ${r.active ? "checked" : ""} aria-label="تفعيل ${esc(r.title)}"><i></i></label>
+        <span class="item-main"><strong>${esc(r.title)}</strong><span>${esc(e ? e.name + "، " + e.title_ar : "")} · ${describeSchedule(r)}</span></span>
+        <span class="actions">
+          <button class="btn sm" data-action="edit-recurring" data-id="${r.id}">تعديل</button>
+          <button class="btn sm danger" data-action="delete-recurring" data-id="${r.id}">حذف</button>
+        </span>
+      </div>`;
+  }).join("");
+  return `
+    ${paused}
+    <p class="muted" style="margin-bottom:14px">المهام المفعّلة بتتنفذ لوحدها في ميعادها حتى لو الموقع مقفول، والتسليم بيستناك في المراجعة. كل تنفيذ بيستهلك من رصيد Claude API.</p>
+    <div class="actions" style="margin-bottom:14px"><button class="btn" data-action="new-recurring">+ مهمة متكررة جديدة</button></div>
+    ${rows ? `<div class="list">${rows}</div>` : `<div class="empty"><strong>مفيش مهام متكررة</strong>أضف مهمة يومية أو أسبوعية أو شهرية.</div>`}`;
+}
+
+/* ================= company ================= */
+
+function viewCompany() {
+  const c = S.company ?? {};
+  const field = (id, label, hint, rows = 2) => `
+    <label>${label}${hint ? ` <span class="hint">${hint}</span>` : ""}
+      <textarea id="c-${id}" rows="${rows}">${esc(c[id])}</textarea></label>`;
+  return `
+    <form class="panel form" id="company-form">
+      <div><h3>بيانات الشركة</h3>
+      <p class="muted">كل موظف بيقرأ البيانات دي قبل ما ينفذ أي تاسك. كل ما كانت أدق، الشغل هيطلع أقرب للي انت عايزه.</p></div>
+      <div class="row">
+        <label>اسم الشركة / العلامة<input id="c-name" value="${esc(c.name)}"></label>
+        <label>المجال<input id="c-industry" value="${esc(c.industry)}" placeholder="مثال: متجر إلكتروني لمستحضرات التجميل"></label>
+      </div>
+      ${field("description", "نبذة عن الشركة", "", 3)}
+      ${field("products", "المنتجات / الخدمات والأسعار", "")}
+      ${field("audience", "الجمهور المستهدف", "السن، الاهتمامات، المشاكل اللي بتحلها لهم")}
+      <div class="row">
+        <label>الأسواق<input id="c-markets" value="${esc(c.markets)}" placeholder="مصر، السعودية..."></label>
+        <label>نبرة الصوت<input id="c-tone" value="${esc(c.tone)}" placeholder="ودودة بالعامية المصرية..."></label>
+      </div>
+      ${field("competitors", "المنافسون", "")}
+      ${field("goals", "الأهداف الحالية", "مثال: 200 طلب شهريا بتكلفة أقل من 80 جنيه للطلب")}
+
+      <div><h3 style="margin-top:8px">إعدادات التشغيل</h3></div>
+      <div class="row">
+        <label>نموذج الذكاء الاصطناعي
+          <select id="c-model">${MODELS.map(([v, l]) => `<option value="${v}" ${c.model === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label>مستوى التفكير
+          <select id="c-effort">
+            ${[["low", "سريع"], ["medium", "متوازن (الافتراضي)"], ["high", "عميق: أبطأ وأغلى"]].map(([v, l]) => `<option value="${v}" ${c.effort === v ? "selected" : ""}>${l}</option>`).join("")}
+          </select></label>
+        <label>المنطقة الزمنية<input id="c-timezone" value="${esc(c.timezone)}" dir="ltr"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="c-scheduler_enabled" ${c.scheduler_enabled ? "checked" : ""}> تشغيل المهام المتكررة تلقائيا في مواعيدها</label>
+      <p id="company-msg" class="form-msg" role="status"></p>
+      <div class="actions"><button class="btn primary" type="submit">حفظ</button></div>
+    </form>
+    <div class="panel">
+      <h3>الاستهلاك</h3>
+      <p class="muted">إجمالي ما استهلكه الفريق من Claude API منذ البداية. التكلفة الفعلية تظهر في حسابك على Claude Console.</p>
+      <div class="stats" id="usage"><span class="muted">جاري الحساب...</span></div>
+    </div>`;
+}
+
+async function loadUsage() {
+  const { data, error } = await sb.from("deliverables").select("input_tokens,output_tokens");
+  const box = $("usage");
+  if (!box) return;
+  if (error) { box.innerHTML = `<span class="muted">تعذر تحميل الاستهلاك.</span>`; return; }
+  const n = (x) => x.toLocaleString("en-US");
+  const input = data.reduce((s, d) => s + d.input_tokens, 0), output = data.reduce((s, d) => s + d.output_tokens, 0);
+  box.innerHTML = `
+    <div><strong>${n(data.length)}</strong><span>تسليم</span></div>
+    <div><strong>${n(input)}</strong><span>توكن مدخلات</span></div>
+    <div><strong>${n(output)}</strong><span>توكن مخرجات</span></div>`;
+}
+
+async function saveCompany(ev) {
+  ev.preventDefault();
+  const v = (id) => $(`c-${id}`).value.trim();
+  const patch = { updated_at: new Date().toISOString(), scheduler_enabled: $("c-scheduler_enabled").checked };
+  for (const k of ["name", "industry", "description", "products", "audience", "markets", "tone", "competitors", "goals", "model", "effort"]) patch[k] = v(k);
+  patch.timezone = v("timezone") || "Africa/Cairo";
+  const msg = $("company-msg");
+  try { new Intl.DateTimeFormat("en", { timeZone: patch.timezone }); }
+  catch { msg.className = "form-msg"; msg.textContent = "المنطقة الزمنية غير صحيحة. مثال: Africa/Cairo"; return; }
+  const { data, error } = await sb.from("company_profile").update(patch).eq("id", 1).select().single();
+  if (error) { msg.className = "form-msg"; msg.textContent = error.message; return; }
+  S.company = data;
+  msg.className = "form-msg ok"; msg.textContent = "تم الحفظ.";
+  renderChrome();
+}
+
+/* ================= drawers ================= */
+
+function openDrawer(type, id) { S.drawer = { type, id }; $("drawer-wrap").hidden = false; renderDrawer(); }
+function closeDrawer() { S.drawer = null; $("drawer-wrap").hidden = true; }
+
+async function renderDrawer() {
+  if (!S.drawer) return;
+  if (S.drawer.type === "employee") return renderEmployee(S.drawer.id);
+  return renderTask(S.drawer.id);
+}
+
+function renderEmployee(id) {
+  const e = emp(id);
+  if (!e) return closeDrawer();
+  const mine = S.tasks.filter((t) => t.employee_id === id).slice(0, 12);
+  $("drawer").innerHTML = `
+    <div class="head">
+      <div class="who">${avatar(e, "lg")}<span><strong style="font-size:19px">${esc(e.name)}</strong><span>${esc(e.title_ar)} · ${esc(e.title_en)}</span></span></div>
+      <button class="x" data-action="close-drawer" aria-label="إغلاق">×</button>
+    </div>
+    <p>${esc(e.specialty)}</p>
+    <div class="actions">
+      <button class="btn primary" data-action="new-task" data-id="${esc(e.id)}">كلّف ${esc(e.name)} بمهمة</button>
+      <button class="btn" data-action="new-recurring" data-id="${esc(e.id)}">مهمة متكررة</button>
+    </div>
+    <span class="section-label">المسؤوليات</span>
+    <ul class="plain">${e.responsibilities.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+    ${e.tools.length ? `<span class="section-label">الأدوات</span><div class="tags">${e.tools.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
+    <span class="section-label">مؤشرات الأداء (KPIs)</span>
+    <div class="tags">${e.kpis.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+    <span class="section-label">آخر المهام</span>
+    ${mine.length ? `<div class="list">${mine.map(taskRow).join("")}</div>` : `<p class="muted">لسه ما اتكلفش بأي مهمة.</p>`}`;
+}
+
+async function renderTask(id) {
+  const t = S.tasks.find((x) => x.id === id);
+  if (!t) return closeDrawer();
+  const e = emp(t.employee_id);
+  const [{ data: versions }, { data: notes }] = await Promise.all([
+    sb.from("deliverables").select("*").eq("task_id", id).order("version", { ascending: false }),
+    sb.from("task_feedback").select("*").eq("task_id", id).order("created_at"),
+  ]);
+  if (S.drawer?.id !== id) return; // the manager moved on while this loaded
+  const latest = versions?.[0];
+  const children = S.tasks.filter((c) => c.parent_id === id);
+  const proposed = children.filter((c) => c.status === "proposed");
+
+  let body = "";
+  if (t.status === "queued" || t.status === "running") {
+    body = `<div class="working-box"><span class="spinner"></span><span>${esc(e?.name ?? "الموظف")} ${t.status === "running" ? "شغال على المهمة دلوقتي. ممكن تاخد من دقيقة لخمس دقايق." : "هيبدأ في المهمة خلال لحظات."}</span></div>`;
+  } else if (t.status === "failed") {
+    body = `<div class="error-box"><strong>المهمة ما اتنفذتش.</strong><br>${esc(t.error ?? "")}</div>`;
+  } else if (t.status === "proposed") {
+    body = `<p class="muted">مهمة مقترحة من خطة التوزيع. اعتمدها عشان تتنفذ.</p>`;
+  }
+  const doc = latest ? `
+    <div class="meta"><span class="section-label">التسليم${versions.length > 1 ? `، النسخة ${latest.version}` : ""}</span><span>${fmtDateTime(latest.created_at)}</span>
+      <button class="btn sm" data-action="copy" data-id="${t.id}">نسخ</button></div>
+    <div class="doc" id="doc">${md(latest.content)}</div>` : "";
+
+  const kids = children.length ? `
+    <span class="section-label">تكليفات الفريق من هذه الخطة</span>
+    ${proposed.length ? `<div class="actions"><button class="btn primary" data-action="approve-children" data-id="${t.id}">اعتمد التوزيع وشغّل ${proposed.length} مهام</button></div>` : ""}
+    <div class="list">${children.map(taskRow).join("")}</div>` : "";
+
+  const history = notes?.length ? `
+    <span class="section-label">ملاحظاتك السابقة</span>
+    <ul class="plain">${notes.map((n) => `<li>${esc(n.body)}</li>`).join("")}</ul>` : "";
+
+  let actions = "";
+  if (t.status === "review") {
+    actions = `
+      <div class="actions">
+        <button class="btn primary" data-action="approve" data-id="${t.id}">✓ اعتماد</button>
+        <button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button>
+      </div>
+      <label>عايز تعديل؟ اكتب ملاحظتك و${esc(e?.name ?? "الموظف")} هيسلّم نسخة جديدة
+        <textarea id="revise-text" placeholder="مثال: خلي النبرة أخف، وزوّد 3 أفكار ريلز"></textarea></label>
+      <div class="actions"><button class="btn" data-action="revise" data-id="${t.id}">اطلب تعديل</button></div>`;
+  } else if (t.status === "failed") {
+    actions = `<div class="actions"><button class="btn primary" data-action="retry" data-id="${t.id}">أعد المحاولة</button><button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button></div>`;
+  } else if (t.status === "proposed") {
+    actions = `<div class="actions"><button class="btn primary" data-action="retry" data-id="${t.id}">اعتمد ونفّذ</button><button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button></div>`;
+  } else if (t.status === "done") {
+    actions = `<div class="actions"><button class="btn" data-action="reopen" data-id="${t.id}">أعد فتحها للمراجعة</button><button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button></div>`;
+  } else {
+    actions = `<div class="actions"><button class="btn danger" data-action="delete-task" data-id="${t.id}">إلغاء وحذف</button></div>`;
+  }
+
+  $("drawer").innerHTML = `
+    <div class="head"><h3>${esc(t.title)}</h3><button class="x" data-action="close-drawer" aria-label="إغلاق">×</button></div>
+    <div class="meta">
+      <span class="pill ${t.status}">${STATUS[t.status]}</span>
+      ${e ? `<span>${esc(e.name)}، ${esc(e.title_ar)}</span>` : ""}
+      <span>${fmtDateTime(t.created_at)}</span>
+      ${t.due_date ? `<span>التسليم: ${fmtDate(t.due_date)}</span>` : ""}
+      ${t.priority === "high" ? `<span style="color:var(--failed)">أولوية عالية</span>` : ""}
+    </div>
+    ${t.brief ? `<div class="brief">${esc(t.brief)}</div>` : ""}
+    ${body}${doc}${kids}${history}${actions}`;
+  S.drawer.content = latest?.content ?? "";
+}
+
+/* ================= modals ================= */
+
+function openModal(html) { $("modal").innerHTML = html; $("modal-wrap").hidden = false; $("modal").querySelector("input,select,textarea")?.focus(); }
+function closeModal() { $("modal-wrap").hidden = true; $("modal").innerHTML = ""; }
+
+const employeeOptions = (selected) => DEPTS.map(([dept, label]) =>
+  `<optgroup label="${label}">${S.employees.filter((e) => e.department === dept).map((e) =>
+    `<option value="${esc(e.id)}" ${e.id === selected ? "selected" : ""}>${esc(e.name)}، ${esc(e.title_ar)}</option>`).join("")}</optgroup>`).join("");
+
+function modalNewTask(employeeId) {
+  openModal(`
+    <h3>تكليف جديد</h3>
+    <form class="form" id="task-form">
+      <label>الموظف<select id="t-employee" required>${employeeOptions(employeeId)}</select></label>
+      <label>عنوان المهمة<input id="t-title" required maxlength="200" placeholder="مثال: خطة محتوى شهر يناير لإنستجرام"></label>
+      <label>التفاصيل <span class="hint">اكتب المطلوب بالظبط، وأي أرقام أو بيانات عندك الصقها هنا</span>
+        <textarea id="t-brief" rows="5"></textarea></label>
+      <div class="row">
+        <label>الأولوية<select id="t-priority"><option value="normal">عادية</option><option value="high">عالية</option><option value="low">منخفضة</option></select></label>
+        <label>موعد التسليم <span class="hint">اختياري</span><input type="date" id="t-due"></label>
+      </div>
+      <label class="check" id="t-plan-wrap" hidden><input type="checkbox" id="t-plan"> هدف كبير: خليه يحط الخطة ويوزّع الشغل على الفريق</label>
+      <p id="task-msg" class="form-msg" role="status"></p>
+      <div class="actions"><button class="btn primary" type="submit">كلّف ونفّذ الآن</button><button class="btn" type="button" data-action="close-modal">إلغاء</button></div>
+    </form>`);
+  const sync = () => {
+    const can = !!emp($("t-employee").value)?.can_delegate;
+    $("t-plan-wrap").hidden = !can;
+    if (!can) $("t-plan").checked = false;
+  };
+  $("t-employee").addEventListener("change", sync); sync();
+}
+
+async function submitTask(ev) {
+  ev.preventDefault();
+  const btn = ev.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  const { data, error } = await sb.from("tasks").insert({
+    employee_id: $("t-employee").value,
+    title: $("t-title").value.trim(),
+    brief: $("t-brief").value.trim(),
+    priority: $("t-priority").value,
+    due_date: $("t-due").value || null,
+    kind: $("t-plan").checked ? "plan" : "work",
+  }).select().single();
+  if (error) { btn.disabled = false; $("task-msg").textContent = error.message; return; }
+  closeModal();
+  toast(`تم تكليف ${emp(data.employee_id)?.name ?? "الموظف"}، وبدأ الشغل.`);
+  runNow(data.id);
+  await refresh(true);
+}
+
+function modalRecurring(recurringId, employeeId) {
+  const r = S.recurring.find((x) => x.id === recurringId) ?? { frequency: "daily", hour: 9, day_of_week: 7, day_of_month: 1, employee_id: employeeId };
+  openModal(`
+    <h3>${recurringId ? "تعديل مهمة متكررة" : "مهمة متكررة جديدة"}</h3>
+    <form class="form" id="recurring-form" data-id="${recurringId ?? ""}">
+      <label>الموظف<select id="r-employee" required>${employeeOptions(r.employee_id)}</select></label>
+      <label>عنوان المهمة<input id="r-title" required maxlength="200" value="${esc(r.title)}"></label>
+      <label>التفاصيل<textarea id="r-brief" rows="4">${esc(r.brief)}</textarea></label>
+      <div class="row">
+        <label>التكرار<select id="r-frequency">
+          ${[["daily", "يومي"], ["weekly", "أسبوعي"], ["monthly", "شهري"]].map(([v, l]) => `<option value="${v}" ${r.frequency === v ? "selected" : ""}>${l}</option>`).join("")}
+        </select></label>
+        <label id="r-dow-wrap">اليوم<select id="r-dow">${Object.entries(DAYS).map(([v, l]) => `<option value="${v}" ${+v === (r.day_of_week ?? 7) ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label id="r-dom-wrap">يوم الشهر<input type="number" id="r-dom" min="1" max="28" value="${r.day_of_month ?? 1}"></label>
+        <label>الساعة<select id="r-hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === r.hour ? "selected" : ""}>${h}:00</option>`).join("")}</select></label>
+      </div>
+      <p id="recurring-msg" class="form-msg" role="status"></p>
+      <div class="actions"><button class="btn primary" type="submit">حفظ وتفعيل</button><button class="btn" type="button" data-action="close-modal">إلغاء</button></div>
+    </form>`);
+  const sync = () => {
+    const f = $("r-frequency").value;
+    $("r-dow-wrap").hidden = f !== "weekly";
+    $("r-dom-wrap").hidden = f !== "monthly";
+  };
+  $("r-frequency").addEventListener("change", sync); sync();
+}
+
+async function submitRecurring(ev) {
+  ev.preventDefault();
+  const id = ev.target.dataset.id, frequency = $("r-frequency").value;
+  const dom = Math.min(28, Math.max(1, +$("r-dom").value || 1));
+  const row = {
+    employee_id: $("r-employee").value, title: $("r-title").value.trim(), brief: $("r-brief").value.trim(),
+    frequency, hour: +$("r-hour").value, active: true,
+    day_of_week: frequency === "weekly" ? +$("r-dow").value : null,
+    day_of_month: frequency === "monthly" ? dom : null,
+  };
+  const { error } = id
+    ? await sb.from("recurring_tasks").update(row).eq("id", id)
+    : await sb.from("recurring_tasks").insert(row);
+  if (error) { $("recurring-msg").textContent = error.message; return; }
+  closeModal();
+  toast("تم الحفظ. المهمة هتتنفذ في ميعادها تلقائيا.");
+  await refresh(true);
+}
+
+/* ================= actions ================= */
+
+const ACTIONS = {
+  logout: () => sb.auth.signOut(),
+  "close-drawer": closeDrawer,
+  "close-modal": closeModal,
+  "new-task": (id) => modalNewTask(id),
+  "new-recurring": (id) => modalRecurring(null, id),
+  "edit-recurring": (id) => modalRecurring(id),
+  "open-employee": (id) => openDrawer("employee", id),
+  "open-task": (id) => openDrawer("task", id),
+  filter: (id) => { S.filter = id; render(); },
+
+  async approve(id) {
+    const { error } = await sb.from("tasks").update({ status: "done" }).eq("id", id);
+    if (error) return fail(error, "تعذر الاعتماد");
+    toast("تم الاعتماد.");
+    closeDrawer();
+    await refresh(true);
+  },
+  async reopen(id) {
+    const { error } = await sb.from("tasks").update({ status: "review" }).eq("id", id);
+    if (error) return fail(error, "تعذر إعادة الفتح");
+    await refresh(true);
+  },
+  async revise(id) {
+    const text = $("revise-text").value.trim();
+    if (!text) return toast("اكتب ملاحظتك الأول.");
+    const note = await sb.from("task_feedback").insert({ task_id: id, body: text });
+    if (note.error) return fail(note.error, "تعذر حفظ الملاحظة");
+    const { error } = await sb.from("tasks").update({ status: "queued", error: null }).eq("id", id);
+    if (error) return fail(error, "تعذر طلب التعديل");
+    toast("تم إرسال الملاحظة، وبدأ التعديل.");
+    runNow(id);
+    await refresh(true);
+  },
+  async retry(id) {
+    const { error } = await sb.from("tasks").update({ status: "queued", error: null, attempts: 0 }).eq("id", id);
+    if (error) return fail(error, "تعذر التشغيل");
+    runNow(id);
+    await refresh(true);
+  },
+  async "approve-children"(id) {
+    const kids = S.tasks.filter((c) => c.parent_id === id && c.status === "proposed");
+    const { error } = await sb.from("tasks").update({ status: "queued" }).eq("parent_id", id).eq("status", "proposed");
+    if (error) return fail(error, "تعذر اعتماد التوزيع");
+    toast(`تم توزيع ${kids.length} مهام على الفريق.`);
+    kids.forEach((k) => runNow(k.id));
+    await refresh(true);
+  },
+  async "delete-task"(id) {
+    if (!confirm("حذف المهمة وكل تسليماتها نهائيا؟")) return;
+    const { error } = await sb.from("tasks").delete().eq("id", id);
+    if (error) return fail(error, "تعذر الحذف");
+    closeDrawer();
+    await refresh(true);
+  },
+  async "delete-recurring"(id) {
+    if (!confirm("حذف المهمة المتكررة؟ المهام اللي اتنفذت قبل كده هتفضل موجودة.")) return;
+    const { error } = await sb.from("recurring_tasks").delete().eq("id", id);
+    if (error) return fail(error, "تعذر الحذف");
+    await refresh(true);
+  },
+  async copy() {
+    try { await navigator.clipboard.writeText(S.drawer?.content ?? ""); toast("تم النسخ."); }
+    catch { toast("تعذر النسخ، حدد النص وانسخه يدويا."); }
+  },
+};
+
+document.addEventListener("click", (ev) => {
+  const el = ev.target.closest("[data-action]");
+  if (!el || el.matches("input")) return;
+  ev.preventDefault();
+  ACTIONS[el.dataset.action]?.(el.dataset.id);
+});
+
+document.addEventListener("change", async (ev) => {
+  if (ev.target.dataset.action !== "toggle-recurring") return;
+  const { error } = await sb.from("recurring_tasks").update({ active: ev.target.checked }).eq("id", ev.target.dataset.id);
+  if (error) { ev.target.checked = !ev.target.checked; return fail(error, "تعذر التغيير"); }
+  toast(ev.target.checked ? "تم التفعيل." : "تم الإيقاف.");
+  await refresh();
+});
+
+document.addEventListener("submit", (ev) => {
+  if (ev.target.id === "task-form") submitTask(ev);
+  else if (ev.target.id === "recurring-form") submitRecurring(ev);
+  else if (ev.target.id === "company-form") saveCompany(ev);
+});
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape") return;
+  if (!$("modal-wrap").hidden) closeModal();
+  else if (!$("drawer-wrap").hidden) closeDrawer();
+});
+
+boot();
