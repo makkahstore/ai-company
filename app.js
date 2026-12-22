@@ -8,7 +8,7 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const S = {
   employees: [], tasks: [], recurring: [], company: null,
-  view: "office", filter: "all",
+  view: "office", filter: "all", officeMode: "3d",
   drawer: null,          // {type:"task"|"employee", id}
   signature: "", timer: null, signup: false,
 };
@@ -43,6 +43,8 @@ const fmtDateTime = (d) => d ? new Date(d).toLocaleString("ar-EG", { day: "numer
 const md = (text) => DOMPurify.sanitize(marked.parse(text ?? "", { gfm: true, breaks: false }));
 const avatar = (e, cls = "") => `<span class="avatar ${cls}" style="background:${esc(e.color)}">${esc(e.name[0])}</span>`;
 
+try { if (localStorage.getItem("officeMode") === "2d") S.officeMode = "2d"; } catch { /* private mode */ }
+
 let toastTimer;
 function toast(msg) {
   const t = $("toast");
@@ -71,7 +73,7 @@ async function onSession(session) {
   if (userId && userId === S.userId) return;
   S.userId = userId;
   clearTimeout(S.timer);
-  if (!session) return show("auth");
+  if (!session) { window.Office3D?.unmount(); return show("auth"); }
   const { data: owner } = await sb.from("owners").select("user_id").maybeSingle();
   if (!owner) return show("denied");
   show("app");
@@ -191,7 +193,8 @@ function renderChrome() {
 
 function render() {
   const main = $("main");
-  if (S.view === "office") main.innerHTML = viewOffice();
+  if (S.view !== "office" || S.officeMode !== "3d") window.Office3D?.unmount();
+  if (S.view === "office") renderOffice(main);
   else if (S.view === "recurring") main.innerHTML = viewRecurring();
   else if (S.view === "company") { main.innerHTML = viewCompany(); loadUsage(); }
   else main.innerHTML = viewTasks();
@@ -226,14 +229,43 @@ function viewOffice() {
     }).join("");
     return `<section class="room" data-dept="${dept}"><span class="room-plate">${label}</span><div class="desks">${desks}</div></section>`;
   }).join("");
+  return `<div class="floor">${rooms}</div>`;
+}
+
+function officeBar() {
+  const is3d = S.officeMode === "3d";
   return `
     <div class="legend">
-      <span><i style="background:var(--working)"></i>يعمل الآن</span>
+      <span><i style="background:var(--working)"></i>شغال على تاسك</span>
       <span><i style="background:var(--review)"></i>سلّم وبانتظار مراجعتك</span>
       <span><i style="background:#a8a294"></i>متاح</span>
-      <span>اضغط على أي مكتب لتشوف الموظف وتكلفه.</span>
-    </div>
-    <div class="floor">${rooms}</div>`;
+      <span>${is3d ? "اسحب للتدوير، والعجلة للتكبير. اضغط على أي موظف لتكلفه." : "اضغط على أي مكتب لتشوف الموظف وتكلفه."}</span>
+      <span class="mode-switch">
+        <button class="chip ${is3d ? "active" : ""}" data-action="office-mode" data-id="3d">ماكيت 3D</button>
+        <button class="chip ${is3d ? "" : "active"}" data-action="office-mode" data-id="2d">مخطط 2D</button>
+      </span>
+    </div>`;
+}
+
+const officeStates = () => Object.fromEntries(S.employees.map((e) => [e.id, deskState(e)]));
+
+function renderOffice(main) {
+  if (S.officeMode !== "3d") { main.innerHTML = officeBar() + viewOffice(); return; }
+  if (!window.Office3D) { // the 3D module is still loading
+    main.innerHTML = officeBar() + `<div class="stage3d"><p class="stage-msg">جاري تحميل المجسم...</p></div>`;
+    addEventListener("office3d-ready", () => S.view === "office" && render(), { once: true });
+    return;
+  }
+  // build the scene once; later refreshes only update who is doing what
+  if (!Office3D.mounted() || !$("stage3d")) {
+    main.innerHTML = officeBar() + `<div class="stage3d" id="stage3d"></div>`;
+    if (!Office3D.mount($("stage3d"), S.employees, (id) => openDrawer("employee", id))) {
+      S.officeMode = "2d";
+      toast("المتصفح ده مش بيدعم العرض 3D، فتم التحويل للمخطط 2D.");
+      return renderOffice(main);
+    }
+  }
+  Office3D.update(officeStates());
 }
 
 /* ================= tasks ================= */
@@ -585,6 +617,11 @@ const ACTIONS = {
   "open-employee": (id) => openDrawer("employee", id),
   "open-task": (id) => openDrawer("task", id),
   filter: (id) => { S.filter = id; render(); },
+  "office-mode": (id) => {
+    S.officeMode = id === "2d" ? "2d" : "3d";
+    try { localStorage.setItem("officeMode", S.officeMode); } catch { /* private mode */ }
+    render();
+  },
 
   async approve(id) {
     const { error } = await sb.from("tasks").update({ status: "done" }).eq("id", id);

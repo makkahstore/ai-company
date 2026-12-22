@@ -313,3 +313,40 @@ ul.plain { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-
 }
 
 .drawer > * { flex-shrink: 0; }
+
+/* ---------- the 3D office ---------- */
+.mode-switch { margin-inline-start: auto; display: flex; gap: 6px; }
+.stage3d {
+  position: relative; overflow: hidden; touch-action: none;
+  height: calc(100vh - 170px); min-height: 440px;
+  border: 3px solid var(--wall); border-radius: 6px;
+  background: linear-gradient(#dfe8ec, #f3efe6 70%);
+}
+.stage3d canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.stage3d canvas:active { cursor: grabbing; }
+.stage-msg { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+.tags3d { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.tag3d, .plate3d { position: absolute; top: 0; left: 0; white-space: nowrap; will-change: transform; }
+.tag3d {
+  font: inherit; font-size: 12px; font-weight: 600; line-height: 1.5; cursor: pointer; pointer-events: auto;
+  color: var(--ink); background: rgba(255, 253, 248, .93); border: 1px solid var(--line);
+  border-radius: 99px; padding: 0 9px 0 8px; display: flex; align-items: center; gap: 5px;
+  box-shadow: 0 1px 3px rgba(31, 36, 48, .18);
+}
+.tag3d::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #a8a294; }
+.tag3d[data-state="working"] { border-color: var(--working); color: var(--working); }
+.tag3d[data-state="working"]::before { background: var(--working); animation: pulse 1.3s infinite; }
+.tag3d[data-state="review"] { border-color: var(--review); color: #fff; background: var(--review); }
+.tag3d[data-state="review"]::before { background: #fff; }
+.tag3d[data-state="queued"]::before { background: var(--muted); }
+.tag3d:hover { border-color: var(--wall); }
+.plate3d {
+  font-size: 12px; font-weight: 600; color: #fff; background: var(--wall);
+  padding: 1px 11px; border-radius: 4px; opacity: .92;
+}
+@media (max-width: 860px) {
+  .stage3d { height: min(calc(100vh - 290px), 100vw); min-height: 300px; }
+  .mode-switch { margin-inline-start: 0; }
+  .tag3d { font-size: 11px; padding: 0 7px; }
+  .plate3d { font-size: 10.5px; }
+}
