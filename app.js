@@ -34,6 +34,7 @@ const MODELS = [
   ["claude-haiku-5-5", "Claude Haiku 5.5: الأرخص، للمهام البسيطة"],
   ["claude-fable-5-2", "Claude Fable 5.2: الأقوى والأغلى، للاستراتيجية الصعبة"],
 ];
+const role = (e) => `${e.title_ar} · ${e.title_en}`; // job title in both languages
 const EFFORTS = [["low", "سريع"], ["medium", "متوازن"], ["high", "عميق: أبطأ وأغلى"]];
 
 const $ = (id) => document.getElementById(id);
@@ -224,7 +225,7 @@ function viewOffice() {
         <button class="desk" data-action="open-employee" data-id="${esc(e.id)}" data-state="${state}">
           <span class="desk-top"><span class="screen"></span><span class="desk-count">${open ? `${open} مفتوحة` : ""}</span></span>
           <span class="desk-body">
-            <span class="who">${avatar(e)}<span><strong>${esc(e.name)}</strong><span>${esc(e.title_ar)}</span></span></span>
+            <span class="who">${avatar(e)}<span><strong>${esc(e.name)}</strong><span>${esc(e.title_ar)}</span><span class="en" dir="ltr">${esc(e.title_en)}</span></span></span>
             <span class="state">${esc(text)}</span>
           </span>
         </button>`;
@@ -274,7 +275,7 @@ function renderOffice(main) {
 
 function taskRow(t) {
   const e = emp(t.employee_id);
-  const sub = [e ? `${e.name}، ${e.title_ar}` : "", fmtDateTime(t.created_at), t.recurring_id ? "متكررة" : "", t.kind === "plan" ? "توزيع على الفريق" : ""]
+  const sub = [e ? `${e.name}، ${role(e)}` : "", fmtDateTime(t.created_at), t.recurring_id ? "متكررة" : "", t.kind === "plan" ? "توزيع على الفريق" : ""]
     .filter(Boolean).join(" · ");
   return `
     <button class="item" data-action="open-task" data-id="${t.id}">
@@ -317,7 +318,7 @@ function viewRecurring() {
     return `
       <div class="item rec">
         <label class="switch" title="تشغيل / إيقاف"><input type="checkbox" data-action="toggle-recurring" data-id="${r.id}" ${r.active ? "checked" : ""} aria-label="تفعيل ${esc(r.title)}"><i></i></label>
-        <span class="item-main"><strong>${esc(r.title)}</strong><span>${esc(e ? e.name + "، " + e.title_ar : "")} · ${describeSchedule(r)}</span></span>
+        <span class="item-main"><strong>${esc(r.title)}</strong><span>${esc(e ? e.name + "، " + role(e) : "")} · ${describeSchedule(r)}</span></span>
         <span class="actions">
           <button class="btn sm" data-action="edit-recurring" data-id="${r.id}">تعديل</button>
           <button class="btn sm danger" data-action="delete-recurring" data-id="${r.id}">حذف</button>
@@ -441,6 +442,7 @@ function renderEmployee(id) {
           <select data-emp-setting="effort" data-id="${esc(e.id)}"><option value="">افتراضي الشركة</option>${EFFORTS.map(([v, l]) => `<option value="${v}" ${e.effort === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       </div>
       <label class="check"><input type="checkbox" data-emp-setting="web_search" data-id="${esc(e.id)}" ${e.web_search ? "checked" : ""}> يبحث على الإنترنت وقت الشغل ويذكر مصادره</label>
+      <label class="check"><input type="checkbox" data-emp-setting="image_gen" data-id="${esc(e.id)}" ${e.image_gen ? "checked" : ""}> يولّد صورا فعلية مع التسليم <span class="hint">محتاج مفتاح OpenAI أو Gemini، وكل صورة لها تكلفة عند المزوّد.</span></label>
     </div>
     ${e.playbook ? `<span class="section-label">معاييره المهنية</span>
     <ul class="plain">${e.playbook.split("\n").map((l) => l.replace(/^-\s*/, "").trim()).filter(Boolean).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>` : ""}
@@ -512,7 +514,7 @@ async function renderTask(id) {
     <div class="head"><h3>${esc(t.title)}</h3><button class="x" data-action="close-drawer" aria-label="إغلاق">×</button></div>
     <div class="meta">
       <span class="pill ${t.status}">${STATUS[t.status]}</span>
-      ${e ? `<span>${esc(e.name)}، ${esc(e.title_ar)}</span>` : ""}
+      ${e ? `<span>${esc(e.name)}، ${esc(role(e))}</span>` : ""}
       <span>${fmtDateTime(t.created_at)}</span>
       ${t.due_date ? `<span>التسليم: ${fmtDate(t.due_date)}</span>` : ""}
       ${t.priority === "high" ? `<span style="color:var(--failed)">أولوية عالية</span>` : ""}
@@ -529,7 +531,7 @@ function closeModal() { $("modal-wrap").hidden = true; $("modal").innerHTML = ""
 
 const employeeOptions = (selected) => DEPTS.map(([dept, label]) =>
   `<optgroup label="${label}">${S.employees.filter((e) => e.department === dept).map((e) =>
-    `<option value="${esc(e.id)}" ${e.id === selected ? "selected" : ""}>${esc(e.name)}، ${esc(e.title_ar)}</option>`).join("")}</optgroup>`).join("");
+    `<option value="${esc(e.id)}" ${e.id === selected ? "selected" : ""}>${esc(e.name)}، ${esc(e.title_ar)} (${esc(e.title_en)})</option>`).join("")}</optgroup>`).join("");
 
 function modalNewTask(employeeId) {
   openModal(`
@@ -717,7 +719,7 @@ document.addEventListener("change", async (ev) => {
   const key = ev.target.dataset.empSetting;
   if (!key) return;
   const e = emp(ev.target.dataset.id);
-  const value = key === "web_search" ? ev.target.checked : ev.target.value || null;
+  const value = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value || null;
   const { error } = await sb.from("employees").update({ [key]: value }).eq("id", ev.target.dataset.id);
   if (error) return toast("تعذر الحفظ: " + error.message);
   if (e) e[key] = value;

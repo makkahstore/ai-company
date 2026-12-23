@@ -354,7 +354,9 @@ ul.plain { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-
 /* ---------- walking around the 3D office ---------- */
 .tag3d .st { display: none; font-weight: 500; opacity: .85; }
 .tag3d .st::before { content: "· "; }
-.stage3d.walking .tag3d .st { display: inline; }
+.stage3d.walking .tag3d.close .st { display: inline; }
+.stage3d.walking .tag3d.close { z-index: 3; }
+.tag3d .st.en { unicode-bidi: isolate; }
 .tag3d.me { background: #f59e0b; border-color: #b45309; color: #1f2430; pointer-events: none; }
 .tag3d.me::before { background: #1f2430; }
 .tag3d[hidden] { display: none !important; }
@@ -406,3 +408,10 @@ ul.plain { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-
 .templates .hint { flex-basis: 100%; }
 .templates[hidden] { display: none; }
 @media (max-width: 860px) { .counts3d { top: 48px; inset-inline-end: auto; inset-inline-start: 12px; } }
+
+/* ---------- English job titles, generated images ---------- */
+.who .en { font-size: 11.5px; color: var(--muted); opacity: .85; text-align: start; unicode-bidi: plaintext; }
+.near3d .role { font-size: 12.5px; }
+.doc img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); margin: 6px 0; display: block; }
+.tag3d:hover { z-index: 5; }
+.tag3d:hover .st.en { display: inline; }

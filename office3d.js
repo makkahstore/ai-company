@@ -11,7 +11,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "./vendor/OrbitControls.js";
 
-const WOMEN = new Set(["social", "content", "email_crm", "influencer", "cro", "growth", "account_manager"]);
+const WOMEN = new Set(["social", "content", "email_crm", "influencer", "cro", "growth", "account_manager", "designer"]);
 const SKIN = [0xe8b98f, 0xd9a273, 0xc68a5c, 0xf0c8a0];
 const HAIR = [0x2a1d14, 0x1b1b1f, 0x4a2f1b, 0x3b2a20];
 const SCREEN = { working: 0x2563eb, review: 0xd97706, queued: 0x8a8f99, idle: 0x2b303b };
@@ -425,7 +425,7 @@ function showNear(c) {
   el.hidden = !c;
   if (!c) return;
   el.dataset.state = c.state;
-  ctx.ui.nearName.textContent = `${c.name} · ${c.title}`;
+  ctx.ui.nearName.textContent = c.name; ctx.ui.nearRole.textContent = c.title;
   ctx.ui.nearState.textContent = c.text || LABEL[c.state];
 }
 
@@ -471,6 +471,7 @@ function mount(container, employees, onPick) {
   };
   ui.knob = el("span", "", "", ui.joy);
   ui.nearName = el("strong", "", "", ui.near);
+  ui.nearRole = el("span", "role", "", ui.near);
   ui.nearState = el("span", "", "", ui.near);
   ui.nearOpen = el("button", "btn small", "افتح بطاقته وكلّفه (E)", ui.near);
   ui.near.hidden = true;
@@ -517,9 +518,9 @@ function mount(container, employees, onPick) {
       parts.group.position.set(seat.x, 0, seat.z);
       parts.group.userData.id = e.id; scene.add(parts.group); pickables.push(parts.group);
       const tag = el("button", "tag3d", "", tags);
-      el("span", "", e.name, tag); const st = el("span", "st", "", tag);
+      el("span", "", e.name, tag); el("span", "st en", e.title_en, tag).dir = "ltr"; const st = el("span", "st", "", tag);
       tag.addEventListener("click", () => onPick(e.id));
-      people.push({ id: e.id, name: e.name, title: e.title_ar, room: key, parts, seat, exit, screenMat: desk.screenMat,
+      people.push({ id: e.id, name: e.name, title: `${e.title_ar} · ${e.title_en}`, room: key, parts, seat, exit, screenMat: desk.screenMat,
         state: "idle", text: "", mode: "sit", timer: rand(1, 14), path: [], wait: 0, hurry: false, moving: false,
         phase: rand(0, 6), tag, st, anchor: new THREE.Vector3() });
     });
@@ -614,6 +615,8 @@ function mount(container, employees, onPick) {
     renderer.render(scene, camera);
     for (const c of people) {
       c.anchor.copy(c.parts.group.position); c.anchor.y = c.state === "review" && c.mode === "sit" ? 2.45 : 2.0;
+      // while walking, only people close to the manager carry their full label
+      c.tag.classList.toggle("close", ctx.walk && Math.hypot(c.parts.group.position.x - me.x, c.parts.group.position.z - me.z) < 6.5);
       place(c.tag, c.anchor);
     }
     if (ctx.walk) { me.anchor.set(me.x, 2.15, me.z); place(me.tag, me.anchor); }
