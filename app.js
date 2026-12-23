@@ -7,7 +7,7 @@ const SUPABASE_KEY = "sb_publishable_z014uS5wP5hla-KLNrjp8A_u6rocewf"; // publis
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const S = {
-  employees: [], tasks: [], recurring: [], company: null,
+  employees: [], tasks: [], recurring: [], knowledge: [], company: null,
   view: "office", filter: "all", officeMode: "3d",
   drawer: null,          // {type:"task"|"employee", id}
   signature: "", timer: null, signup: false,
@@ -20,13 +20,25 @@ const DEPTS = [
   ["support", "الأدوار المساندة"],
 ];
 const STATUS = {
-  proposed: "مقترحة", queued: "في الطابور", running: "قيد التنفيذ",
+  proposed: "مقترحة", waiting: "مستني دوره", queued: "في الطابور", running: "قيد التنفيذ",
   review: "بانتظار مراجعتك", done: "معتمدة", failed: "فشلت",
 };
 const TITLES = {
   office: "المكتب", review: "بانتظار مراجعتك", tasks: "كل المهام",
-  recurring: "المهام المتكررة", company: "بيانات الشركة",
+  recurring: "المهام المتكررة", knowledge: "ذاكرة الشركة", company: "بيانات الشركة",
 };
+const KINDS = {
+  brand: "الهوية والعلامة", products: "المنتجات والأسعار", winning: "شغل ناجح سابق",
+  note: "ملاحظات وتعليمات", approved: "تسليم معتمد",
+};
+// ready-made production lines: who works on the request, in order
+const LINES = [
+  ["بوست سوشيال كامل", ["content", "designer", "dm_manager"]],
+  ["إعلان ممول", ["media_buyer", "content", "designer"]],
+  ["فيديو Reel", ["content", "video_editor", "social"]],
+  ["مقال SEO", ["seo", "content", "dm_manager"]],
+];
+const usd = (x) => "$" + Number(x ?? 0).toFixed(2);
 const DAYS = { 1: "الاثنين", 2: "الثلاثاء", 3: "الأربعاء", 4: "الخميس", 5: "الجمعة", 6: "السبت", 7: "الأحد" };
 const MODELS = [
   ["claude-opus-5-6", "Claude Opus 5.6: الأعلى جودة (الافتراضي)"],
@@ -200,6 +212,7 @@ function render() {
   if (S.view === "office") renderOffice(main);
   else if (S.view === "recurring") main.innerHTML = viewRecurring();
   else if (S.view === "company") { main.innerHTML = viewCompany(); loadUsage(); }
+  else if (S.view === "knowledge") { main.innerHTML = viewKnowledge(); loadKnowledge(); }
   else main.innerHTML = viewTasks();
 }
 
@@ -275,7 +288,7 @@ function renderOffice(main) {
 
 function taskRow(t) {
   const e = emp(t.employee_id);
-  const sub = [e ? `${e.name}، ${role(e)}` : "", fmtDateTime(t.created_at), t.recurring_id ? "متكررة" : "", t.kind === "plan" ? "توزيع على الفريق" : ""]
+  const sub = [e ? `${e.name}، ${role(e)}` : "", fmtDateTime(t.created_at), t.recurring_id ? "متكررة" : "", t.kind === "plan" ? "توزيع على الفريق" : "", t.pipeline_id ? `خط إنتاج، خطوة ${t.step}` : ""]
     .filter(Boolean).join(" · ");
   return `
     <button class="item" data-action="open-task" data-id="${t.id}">
@@ -332,6 +345,73 @@ function viewRecurring() {
     ${rows ? `<div class="list">${rows}</div>` : `<div class="empty"><strong>مفيش مهام متكررة</strong>أضف مهمة يومية أو أسبوعية أو شهرية.</div>`}`;
 }
 
+/* ================= company memory ================= */
+
+function viewKnowledge() {
+  return `
+    <p class="muted" style="margin-bottom:14px">كل اللي تحفظه هنا بيقراه كل موظف قبل أي تاسك: دليل الهوية، المنتجات والأسعار، أحسن إعلاناتك، وأي تعليمات ثابتة. كل ما الذاكرة تكبر، كل تاسك بيستهلك توكنز أكتر، فوقّف المراجع اللي مش محتاجها.</p>
+    <div class="actions" style="margin-bottom:14px"><button class="btn primary" data-action="new-knowledge">+ أضف مرجع</button></div>
+    <div id="kb-list"><p class="muted">جاري التحميل...</p></div>`;
+}
+
+function knowledgeList() {
+  if (!S.knowledge.length) return `<div class="empty"><strong>الذاكرة فاضية</strong>ابدأ بدليل الهوية وقائمة المنتجات والأسعار، واحفظ أي تسليم يعجبك كمرجع من صفحة التاسك.</div>`;
+  const total = S.knowledge.filter((k) => k.active).reduce((s, k) => s + k.content.length, 0);
+  return `<p class="muted small" style="margin-bottom:8px">المفعّل حاليا: ${S.knowledge.filter((k) => k.active).length} مراجع، حوالي ${total.toLocaleString("en-US")} حرف.${total > 48000 ? " ده أكبر من اللي الموظف بيقراه في التاسك الواحد (48,000 حرف)، فالأقدم ممكن ما يتقراش." : ""}</p>
+    <div class="list">${S.knowledge.map((k) => `
+      <div class="item rec">
+        <label class="switch" title="تشغيل / إيقاف"><input type="checkbox" data-action="toggle-knowledge" data-id="${k.id}" ${k.active ? "checked" : ""} aria-label="تفعيل ${esc(k.title)}"><i></i></label>
+        <span class="item-main"><strong>${esc(k.title)}</strong><span>${KINDS[k.kind] ?? ""} · ${k.content.length.toLocaleString("en-US")} حرف · ${fmtDate(k.created_at)}</span></span>
+        <span class="actions">
+          <button class="btn sm" data-action="edit-knowledge" data-id="${k.id}">فتح وتعديل</button>
+          <button class="btn sm danger" data-action="delete-knowledge" data-id="${k.id}">حذف</button>
+        </span>
+      </div>`).join("")}</div>`;
+}
+
+async function loadKnowledge() {
+  const { data, error } = await sb.from("knowledge").select("*").order("created_at", { ascending: false });
+  if (error) return fail(error, "تعذر تحميل الذاكرة");
+  S.knowledge = data;
+  if ($("kb-list")) $("kb-list").innerHTML = knowledgeList();
+}
+
+function modalKnowledge(id) {
+  const k = S.knowledge.find((x) => x.id === id) ?? { kind: "brand" };
+  openModal(`
+    <h3>${id ? "تعديل مرجع" : "مرجع جديد في ذاكرة الشركة"}</h3>
+    <form class="form" id="knowledge-form" data-id="${id ?? ""}">
+      <div class="row">
+        <label>العنوان<input id="k-title" required maxlength="160" value="${esc(k.title)}" placeholder="مثال: دليل الهوية البصرية"></label>
+        <label>النوع<select id="k-kind">${Object.entries(KINDS).map(([v, l]) => `<option value="${v}" ${k.kind === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      </div>
+      <label>المحتوى <span class="hint">الصق النص هنا، أو اختار ملف نصي (txt أو md أو csv)</span>
+        <textarea id="k-content" rows="11" required>${esc(k.content)}</textarea></label>
+      <input type="file" id="k-file" accept=".txt,.md,.csv,.json,text/plain">
+      <p id="knowledge-msg" class="form-msg" role="status"></p>
+      <div class="actions"><button class="btn primary" type="submit">حفظ</button><button class="btn" type="button" data-action="close-modal">إلغاء</button></div>
+    </form>`);
+  $("k-file").addEventListener("change", async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    if (file.size > 300000) { $("knowledge-msg").textContent = "الملف كبير. الحد 300 كيلوبايت من النص."; return; }
+    $("k-content").value = await file.text();
+    if (!$("k-title").value) $("k-title").value = file.name.replace(/\.[^.]+$/, "");
+  });
+}
+
+async function submitKnowledge(ev) {
+  ev.preventDefault();
+  const id = ev.target.dataset.id;
+  const row = { title: $("k-title").value.trim(), kind: $("k-kind").value, content: $("k-content").value.trim(), updated_at: new Date().toISOString() };
+  if (!row.content) return;
+  const { error } = id ? await sb.from("knowledge").update(row).eq("id", id) : await sb.from("knowledge").insert(row);
+  if (error) { $("knowledge-msg").textContent = error.message; return; }
+  closeModal();
+  toast("تم الحفظ. الموظفين هيقروه من التاسك الجاي.");
+  if (S.view === "knowledge") await loadKnowledge();
+}
+
 /* ================= company ================= */
 
 function viewCompany() {
@@ -367,29 +447,53 @@ function viewCompany() {
           </select></label>
         <label>المنطقة الزمنية<input id="c-timezone" value="${esc(c.timezone)}" dir="ltr"></label>
       </div>
+      <div class="row">
+        <label>سقف المصاريف الشهري بالدولار <span class="hint">سيبه فاضي لو مش عايز سقف</span><input type="number" id="c-monthly_budget_usd" min="0" step="0.5" value="${c.monthly_budget_usd ?? ""}" dir="ltr"></label>
+        <label>سقف المصاريف اليومي بالدولار <span class="hint">سيبه فاضي لو مش عايز سقف</span><input type="number" id="c-daily_budget_usd" min="0" step="0.5" value="${c.daily_budget_usd ?? ""}" dir="ltr"></label>
+      </div>
+      <p class="muted small">لما المصروف التقديري يوصل للسقف، أي تاسك جديد بيقف ويظهرلك السبب، ومفيش حاجة بتتنفذ لحد ما ترفع السقف أو تبدأ فترة جديدة.</p>
       <label class="check"><input type="checkbox" id="c-scheduler_enabled" ${c.scheduler_enabled ? "checked" : ""}> تشغيل المهام المتكررة تلقائيا في مواعيدها</label>
       <label class="check"><input type="checkbox" id="c-web_search_enabled" ${c.web_search_enabled !== false ? "checked" : ""}> السماح للموظفين بالبحث على الإنترنت <span class="hint">للموظفين المفعّل عندهم البحث. تكلفته حوالي 0.01 دولار لكل عملية بحث، بحد أقصى 5 في المهمة.</span></label>
       <p id="company-msg" class="form-msg" role="status"></p>
       <div class="actions"><button class="btn primary" type="submit">حفظ</button></div>
     </form>
     <div class="panel">
-      <h3>الاستهلاك</h3>
-      <p class="muted">إجمالي ما استهلكه الفريق من Claude API منذ البداية. التكلفة الفعلية تظهر في حسابك على Claude Console.</p>
+      <h3>المصاريف</h3>
+      <p class="muted">تكلفة تقديرية محسوبة من التوكنز وعمليات البحث والصور. الفاتورة الفعلية في حسابك على Claude Console وعند مزوّد الصور.</p>
       <div class="stats" id="usage"><span class="muted">جاري الحساب...</span></div>
     </div>`;
 }
 
 async function loadUsage() {
-  const { data, error } = await sb.from("deliverables").select("input_tokens,output_tokens");
+  const [spend, rows] = await Promise.all([
+    sb.rpc("spend_summary"),
+    sb.from("deliverables").select("cost_usd,created_at,tasks(employee_id)"),
+  ]);
   const box = $("usage");
   if (!box) return;
-  if (error) { box.innerHTML = `<span class="muted">تعذر تحميل الاستهلاك.</span>`; return; }
-  const n = (x) => x.toLocaleString("en-US");
-  const input = data.reduce((s, d) => s + d.input_tokens, 0), output = data.reduce((s, d) => s + d.output_tokens, 0);
+  if (spend.error || rows.error) { box.innerHTML = `<span class="muted">تعذر تحميل المصاريف.</span>`; return; }
+  const { today, month } = spend.data?.[0] ?? { today: 0, month: 0 };
+  const c = S.company ?? {}, data = rows.data;
+  const total = data.reduce((s, d) => s + Number(d.cost_usd), 0);
+  const limit = (cap) => (cap == null ? "" : ` من ${usd(cap)}`);
+  const bar = (spent, cap) => cap == null ? "" : `<div class="bar ${Number(spent) >= Number(cap) ? "over" : ""}"><i style="width:${Math.min(100, Number(cap) ? spent / cap * 100 : 100)}%"></i></div>`;
+  // this month, per employee
+  const start = new Date(); start.setDate(1); start.setHours(0, 0, 0, 0);
+  const by = {};
+  for (const d of data) {
+    if (new Date(d.created_at) < start) continue;
+    const id = d.tasks?.employee_id; if (!id) continue;
+    by[id] = by[id] ?? { cost: 0, n: 0 }; by[id].cost += Number(d.cost_usd); by[id].n++;
+  }
+  const people = Object.entries(by).sort((x, y) => y[1].cost - x[1].cost).map(([id, v]) => {
+    const e = emp(id);
+    return e ? `<div class="item rec">${avatar(e)}<span class="item-main"><strong>${esc(e.name)}</strong><span>${esc(role(e))} · ${v.n} تسليم</span></span><strong dir="ltr">${usd(v.cost)}</strong></div>` : "";
+  }).join("");
   box.innerHTML = `
-    <div><strong>${n(data.length)}</strong><span>تسليم</span></div>
-    <div><strong>${n(input)}</strong><span>توكن مدخلات</span></div>
-    <div><strong>${n(output)}</strong><span>توكن مخرجات</span></div>`;
+    <div><strong dir="ltr">${usd(today)}</strong><span>النهارده${limit(c.daily_budget_usd)}</span>${bar(today, c.daily_budget_usd)}</div>
+    <div><strong dir="ltr">${usd(month)}</strong><span>الشهر ده${limit(c.monthly_budget_usd)}</span>${bar(month, c.monthly_budget_usd)}</div>
+    <div><strong dir="ltr">${usd(total)}</strong><span>من البداية، في ${data.length} تسليم</span></div>`;
+  box.insertAdjacentHTML("afterend", `<div id="usage-people">${people ? `<span class="section-label">مصروف كل موظف الشهر ده</span><div class="list">${people}</div>` : ""}</div>`);
 }
 
 async function saveCompany(ev) {
@@ -398,6 +502,7 @@ async function saveCompany(ev) {
   const patch = { updated_at: new Date().toISOString(), scheduler_enabled: $("c-scheduler_enabled").checked, web_search_enabled: $("c-web_search_enabled").checked };
   for (const k of ["name", "industry", "description", "products", "audience", "markets", "tone", "competitors", "goals", "model", "effort"]) patch[k] = v(k);
   patch.timezone = v("timezone") || "Africa/Cairo";
+  for (const k of ["monthly_budget_usd", "daily_budget_usd"]) patch[k] = v(k) === "" ? null : Math.max(0, Number(v(k)) || 0);
   const msg = $("company-msg");
   try { new Intl.DateTimeFormat("en", { timeZone: patch.timezone }); }
   catch { msg.className = "form-msg"; msg.textContent = "المنطقة الزمنية غير صحيحة. مثال: Africa/Cairo"; return; }
@@ -406,6 +511,7 @@ async function saveCompany(ev) {
   S.company = data;
   msg.className = "form-msg ok"; msg.textContent = "تم الحفظ.";
   renderChrome();
+  $("usage-people")?.remove(); loadUsage();
 }
 
 /* ================= drawers ================= */
@@ -475,9 +581,18 @@ async function renderTask(id) {
     body = `<div class="error-box"><strong>المهمة ما اتنفذتش.</strong><br>${esc(t.error ?? "")}</div>`;
   } else if (t.status === "proposed") {
     body = `<p class="muted">مهمة مقترحة من خطة التوزيع. اعتمدها عشان تتنفذ.</p>`;
+  } else if (t.status === "waiting") {
+    body = `<p class="muted">${esc(e?.name ?? "الموظف")} مستني الزميل اللي قبله في خط الإنتاج يخلص، وهيبدأ لوحده.</p>`;
   }
+  const cost = (versions ?? []).reduce((s, v) => s + Number(v.cost_usd ?? 0), 0);
+  const steps = t.pipeline_id ? S.tasks.filter((x) => x.pipeline_id === t.pipeline_id).sort((x, y) => x.step - y.step) : [];
+  const chain = steps.length ? `
+    <span class="section-label">خط الإنتاج (${steps.length} خطوات)</span>
+    <div class="list chain">${steps.map((s) => s.id === t.id ? `<div class="item here">${taskRow(s).replace(/^\s*<button class="item"[^>]*>/, "").replace(/<\/button>\s*$/, "")}</div>` : taskRow(s)).join("")}</div>` : "";
+  const keep = latest ? `<button class="btn" data-action="save-memory" data-id="${t.id}">احفظه في ذاكرة الشركة</button>` : "";
   const doc = latest ? `
     <div class="meta"><span class="section-label">التسليم${versions.length > 1 ? `، النسخة ${latest.version}` : ""}</span><span>${fmtDateTime(latest.created_at)}</span>
+      ${cost ? `<span title="تكلفة تقديرية لكل نسخ المهمة">التكلفة: <b dir="ltr">${usd(cost)}</b></span>` : ""}
       <button class="btn sm" data-action="copy" data-id="${t.id}">نسخ</button></div>
     <div class="doc" id="doc">${md(latest.content)}</div>` : "";
 
@@ -495,6 +610,7 @@ async function renderTask(id) {
     actions = `
       <div class="actions">
         <button class="btn primary" data-action="approve" data-id="${t.id}">✓ اعتماد</button>
+        ${keep}
         <button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button>
       </div>
       <label>عايز تعديل؟ اكتب ملاحظتك و${esc(e?.name ?? "الموظف")} هيسلّم نسخة جديدة
@@ -505,7 +621,7 @@ async function renderTask(id) {
   } else if (t.status === "proposed") {
     actions = `<div class="actions"><button class="btn primary" data-action="retry" data-id="${t.id}">اعتمد ونفّذ</button><button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button></div>`;
   } else if (t.status === "done") {
-    actions = `<div class="actions"><button class="btn" data-action="reopen" data-id="${t.id}">أعد فتحها للمراجعة</button><button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button></div>`;
+    actions = `<div class="actions"><button class="btn" data-action="reopen" data-id="${t.id}">أعد فتحها للمراجعة</button>${keep}<button class="btn danger" data-action="delete-task" data-id="${t.id}">حذف</button></div>`;
   } else {
     actions = `<div class="actions"><button class="btn danger" data-action="delete-task" data-id="${t.id}">إلغاء وحذف</button></div>`;
   }
@@ -520,7 +636,7 @@ async function renderTask(id) {
       ${t.priority === "high" ? `<span style="color:var(--failed)">أولوية عالية</span>` : ""}
     </div>
     ${t.brief ? `<div class="brief">${esc(t.brief)}</div>` : ""}
-    ${body}${doc}${kids}${history}${actions}`;
+    ${body}${doc}${kids}${chain}${history}${actions}`;
   S.drawer.content = latest?.content ?? "";
 }
 
@@ -582,6 +698,54 @@ async function submitTask(ev) {
   await refresh(true);
 }
 
+const P = { steps: [] };
+
+function pipelineSteps() {
+  return P.steps.map((id, i) => `
+    <div class="pstep"><b>${i + 1}</b>
+      <select data-pstep="${i}" aria-label="موظف الخطوة ${i + 1}">${employeeOptions(id)}</select>
+      <button type="button" class="btn sm" data-action="pipeline-remove" data-id="${i}" ${P.steps.length <= 2 ? "disabled" : ""} aria-label="حذف الخطوة">×</button>
+    </div>`).join("") + (P.steps.length < 6 ? `<button type="button" class="btn sm" data-action="pipeline-add">+ خطوة</button>` : "");
+}
+
+function modalPipeline() {
+  P.steps = LINES[0][1].filter(emp);
+  openModal(`
+    <h3>خط إنتاج جديد</h3>
+    <p class="muted small">طلب واحد يمشي على أكتر من موظف بالترتيب. كل واحد بيبني على شغل اللي قبله، والتسليم النهائي بس هو اللي بيوصلك للمراجعة.</p>
+    <form class="form" id="pipeline-form">
+      <div class="templates"><span class="hint">خطوط جاهزة:</span>${LINES.map(([label], i) => `<button type="button" class="chip" data-action="pipeline-preset" data-id="${i}">${label}</button>`).join("")}</div>
+      <label>عنوان الطلب<input id="p-title" required maxlength="160" placeholder="مثال: بوست إطلاق المنتج الجديد"></label>
+      <label>التفاصيل <span class="hint">اكتب المطلوب مرة واحدة، وكل موظف هياخد منه اللي يخص دوره</span>
+        <textarea id="p-brief" rows="4" required></textarea></label>
+      <span class="section-label">الخطوات بالترتيب</span>
+      <div id="p-steps">${pipelineSteps()}</div>
+      <p class="muted small">كل خطوة تسليم مستقل بتكلفته، فخط من 3 خطوات بيكلف تقريبا 3 مهام.</p>
+      <p id="pipeline-msg" class="form-msg" role="status"></p>
+      <div class="actions"><button class="btn primary" type="submit">شغّل الخط</button><button class="btn" type="button" data-action="close-modal">إلغاء</button></div>
+    </form>`);
+  $("p-title").focus();
+}
+
+async function submitPipeline(ev) {
+  ev.preventDefault();
+  const title = $("p-title").value.trim(), brief = $("p-brief").value.trim(), n = P.steps.length;
+  if (n < 2) return;
+  const btn = ev.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  const pipeline = crypto.randomUUID(), ids = P.steps.map(() => crypto.randomUUID());
+  const rows = P.steps.map((employee_id, i) => ({
+    id: ids[i], employee_id, title: `${title} · ${i + 1}/${n}`, brief,
+    status: i ? "waiting" : "queued", pipeline_id: pipeline, step: i + 1, depends_on: i ? ids[i - 1] : null,
+  }));
+  const { error } = await sb.from("tasks").insert(rows);
+  if (error) { btn.disabled = false; $("pipeline-msg").textContent = error.message; return; }
+  closeModal();
+  toast(`الخط اشتغل: ${P.steps.map((id) => emp(id)?.name).join(" ← ")}`);
+  runNow(ids[0]);
+  await refresh(true);
+}
+
 function modalRecurring(recurringId, employeeId) {
   const r = S.recurring.find((x) => x.id === recurringId) ?? { frequency: "daily", hour: 9, day_of_week: 7, day_of_month: 1, employee_id: employeeId };
   openModal(`
@@ -640,6 +804,25 @@ const ACTIONS = {
   "open-employee": (id) => openDrawer("employee", id),
   "open-task": (id) => openDrawer("task", id),
   filter: (id) => { S.filter = id; render(); },
+  "new-pipeline": modalPipeline,
+  "pipeline-preset": (i) => { P.steps = LINES[Number(i)][1].filter(emp); $("p-steps").innerHTML = pipelineSteps(); },
+  "pipeline-add": () => { P.steps.push(P.steps.at(-1) ?? S.employees[0].id); $("p-steps").innerHTML = pipelineSteps(); },
+  "pipeline-remove": (i) => { P.steps.splice(Number(i), 1); $("p-steps").innerHTML = pipelineSteps(); },
+  "new-knowledge": () => modalKnowledge(),
+  "edit-knowledge": (id) => modalKnowledge(id),
+  async "delete-knowledge"(id) {
+    if (!confirm("حذف المرجع ده من ذاكرة الشركة نهائيا؟")) return;
+    const { error } = await sb.from("knowledge").delete().eq("id", id);
+    if (error) return fail(error, "تعذر الحذف");
+    await loadKnowledge();
+  },
+  async "save-memory"(id) {
+    const t = S.tasks.find((x) => x.id === id);
+    if (!t || !S.drawer?.content) return;
+    const { error } = await sb.from("knowledge").insert({ title: t.title, kind: "approved", content: S.drawer.content, source_task_id: id });
+    if (error) return fail(error, "تعذر الحفظ في الذاكرة");
+    toast("اتحفظ في ذاكرة الشركة، والفريق هيستفيد منه في الشغل الجاي.");
+  },
   "use-template": (i) => {
     const t = emp($("t-employee")?.value)?.task_templates?.[Number(i)];
     if (!t) return;
@@ -689,8 +872,12 @@ const ACTIONS = {
     await refresh(true);
   },
   async "delete-task"(id) {
-    if (!confirm("حذف المهمة وكل تسليماتها نهائيا؟")) return;
-    const { error } = await sb.from("tasks").delete().eq("id", id);
+    const t = S.tasks.find((x) => x.id === id);
+    const line = t?.pipeline_id ? S.tasks.filter((x) => x.pipeline_id === t.pipeline_id).length : 0;
+    if (!confirm(line > 1 ? `المهمة دي جزء من خط إنتاج. حذف الخط كله (${line} خطوات) وتسليماته نهائيا؟` : "حذف المهمة وكل تسليماتها نهائيا؟")) return;
+    const { error } = line > 1
+      ? await sb.from("tasks").delete().eq("pipeline_id", t.pipeline_id)
+      : await sb.from("tasks").delete().eq("id", id);
     if (error) return fail(error, "تعذر الحذف");
     closeDrawer();
     await refresh(true);
@@ -727,6 +914,14 @@ document.addEventListener("change", async (ev) => {
 });
 
 document.addEventListener("change", async (ev) => {
+  if (ev.target.dataset.pstep !== undefined) { P.steps[Number(ev.target.dataset.pstep)] = ev.target.value; return; }
+  if (ev.target.dataset.action !== "toggle-knowledge") return;
+  const { error } = await sb.from("knowledge").update({ active: ev.target.checked }).eq("id", ev.target.dataset.id);
+  if (error) { ev.target.checked = !ev.target.checked; return fail(error, "تعذر التغيير"); }
+  await loadKnowledge();
+});
+
+document.addEventListener("change", async (ev) => {
   if (ev.target.dataset.action !== "toggle-recurring") return;
   const { error } = await sb.from("recurring_tasks").update({ active: ev.target.checked }).eq("id", ev.target.dataset.id);
   if (error) { ev.target.checked = !ev.target.checked; return fail(error, "تعذر التغيير"); }
@@ -738,6 +933,8 @@ document.addEventListener("submit", (ev) => {
   if (ev.target.id === "task-form") submitTask(ev);
   else if (ev.target.id === "recurring-form") submitRecurring(ev);
   else if (ev.target.id === "company-form") saveCompany(ev);
+  else if (ev.target.id === "knowledge-form") submitKnowledge(ev);
+  else if (ev.target.id === "pipeline-form") submitPipeline(ev);
 });
 
 document.addEventListener("keydown", (ev) => {

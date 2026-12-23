@@ -415,3 +415,14 @@ ul.plain { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-
 .doc img { max-width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); margin: 6px 0; display: block; }
 .tag3d:hover { z-index: 5; }
 .tag3d:hover .st.en { display: inline; }
+
+/* ---------- memory, production lines, spending ---------- */
+.pill.waiting { color: #6b7280; border-color: #d1d5db; background: #f9fafb; border-style: dashed; }
+.pstep { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pstep b { width: 24px; height: 24px; border-radius: 50%; background: var(--wall); color: #fff; display: grid; place-items: center; font-size: 12px; flex: none; }
+.pstep select { flex: 1; min-width: 0; }
+.chain .item.here { outline: 2px solid var(--working); outline-offset: -2px; cursor: default; }
+.bar { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; margin-top: 6px; }
+.bar i { display: block; height: 100%; background: var(--done); border-radius: 99px; }
+.bar.over i { background: var(--failed); }
+#usage-people { margin-top: 14px; }
